@@ -1,0 +1,28 @@
+# Local test stack: fake wallbox + Mosquitto + bridge (never talks to the real wallbox).
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up --build
+# The fake wallbox and the bridge use the throwaway test password below.
+name: wattpilot-mqtt-bridge-test
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2@sha256:860aeb5d63ce509508f6dcfb2bc8a1c1dd2bc60555b562b45ce90e52d8dabb0f
+    volumes:
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  mock:
+    build: .
+    entrypoint: ["python3", "-m", "tests.mock_wattpilot", "8080"]
+    working_dir: /app
+    environment:
+      WATTPILOT_PASSWORD: test-only-password
+    volumes:
+      - ./tests:/app/tests:ro
+
+  bridge:
+    depends_on:
+      - mqtt
+      - mock
+    environment:
+      WATTPILOT_HOST: mock:8080
+      WATTPILOT_PASSWORD: test-only-password
+      MQTT_URL: mqtt://mqtt:1883

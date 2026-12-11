@@ -1,0 +1,10 @@
+name: wattpilot-mqtt-bridge
+
+services:
+  bridge:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+    stop_grace_period: 10s

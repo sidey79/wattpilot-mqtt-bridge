@@ -1,0 +1,16 @@
+.git
+.github
+.devcontainer
+.env
+secrets
+__pycache__
+*.pyc
+tests
+docs
+scripts
+README.md
+PLAN.md
+.venv
+.pytest_cache
+*.egg-info
+docker-compose.override.yml
