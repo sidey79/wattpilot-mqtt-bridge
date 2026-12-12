@@ -21,6 +21,11 @@ The bridge is a thin wrapper around [`wattpilot-api`](https://github.com/tinkero
   not try again (avoids lock-outs). Fix the file and restart.
 - Wallbox connection loss: the library reconnects with backoff. Broker loss: the process exits (code 1)
   and Docker restarts it. MQTT last will sets `<base>/available` to `offline`.
+- `<base>/available` follows the wallbox connection (retained): `offline` from the start until the login
+  succeeded and the properties are known, `offline` again as soon as the connection to the wallbox drops,
+  `online` after the reconnect. Last published values stay as retained messages; evaluate `available`.
+  The reconnect pauses of `wattpilot-api` (5 s up to 300 s) are unchanged. A silently lost WLAN link is
+  noticed only after the WebSocket ping timeout (about 40 s).
 - State is published retained on start and on every change.
 
 ## Setup

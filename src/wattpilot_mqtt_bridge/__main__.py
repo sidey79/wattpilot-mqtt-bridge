@@ -33,27 +33,7 @@ async def run(cfg: Config) -> int:
         init_timeout=cfg.init_timeout,
         auto_reconnect=True,
     )
-    delay = 5.0
-    while not stop.is_set():
-        try:
-            await wp.connect()
-            break
-        except AuthenticationError:
-            # Never retry: repeated wrong logins could lock the wallbox out. Fix the secret and restart.
-            _LOGGER.error("Wattpilot login rejected. Not retrying; check the password file and restart.")
-            await stop.wait()
-            return 0
-        except Exception as exc:  # noqa: BLE001 - network errors of any kind
-            _LOGGER.warning("Wattpilot connect failed (%s), retrying in %.0fs", type(exc).__name__, delay)
-            try:
-                await asyncio.wait_for(stop.wait(), delay)
-            except TimeoutError:
-                pass
-            delay = min(delay * 2, 300.0)
-    if stop.is_set():
-        await wp.disconnect()
-        return 0
-
+    # MQTT first: `available` is offline from the start and turns online after the wallbox login.
     bridge = GuardedMqttBridge(
         wp,
         MqttConfig(
@@ -73,21 +53,42 @@ async def run(cfg: Config) -> int:
         await bridge.start()
     except Exception as exc:  # noqa: BLE001
         _LOGGER.error("MQTT broker unreachable (%s)", type(exc).__name__)
-        await wp.disconnect()
         return EXIT_BROKER
     _LOGGER.info("Bridge running: %s -> mqtt://%s:%d/%s", cfg.wattpilot_host, cfg.mqtt_host, cfg.mqtt_port, cfg.base_topic)
 
+    connector = asyncio.create_task(_connect_wallbox(wp, stop))
     waiters = [asyncio.create_task(stop.wait()), asyncio.create_task(failed.wait())]
     await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
     code = EXIT_BROKER if failed.is_set() and not stop.is_set() else 0
     if code:
         _LOGGER.error("MQTT publish failed; exiting so the container restarts")
+    connector.cancel()
     try:
         await bridge.stop()
     except Exception:  # noqa: BLE001 - broker may already be gone
         pass
     await wp.disconnect()
     return code
+
+
+async def _connect_wallbox(wp: Wattpilot, stop: asyncio.Event) -> None:
+    """Initial login with backoff (5s to 300s). Later connection losses are handled by wattpilot-api."""
+    delay = 5.0
+    while not stop.is_set():
+        try:
+            await wp.connect()
+            return
+        except AuthenticationError:
+            # Never retry: repeated wrong logins could lock the wallbox out. Fix the secret and restart.
+            _LOGGER.error("Wattpilot login rejected. Not retrying; check the password and restart.")
+            return
+        except Exception as exc:  # noqa: BLE001 - network errors of any kind
+            _LOGGER.warning("Wattpilot connect failed (%s), retrying in %.0fs", type(exc).__name__, delay)
+            try:
+                await asyncio.wait_for(stop.wait(), delay)
+            except TimeoutError:
+                pass
+            delay = min(delay * 2, 300.0)
 
 
 def main() -> None:
