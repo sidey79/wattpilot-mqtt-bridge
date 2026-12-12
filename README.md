@@ -48,7 +48,7 @@ adds only a Mosquitto.
 | `WATTPILOT_PASSWORD` | – | Wallbox password (alternative to the file) |
 | `WATTPILOT_PASSWORD_FILE` | `/run/secrets/wattpilot_password` if present | Password file; wins over `WATTPILOT_PASSWORD` |
 | `MQTT_URL` | `mqtt://fhem:1883` | Broker (no TLS, no credentials in the URL) |
-| `MQTT_USERNAME`, `MQTT_PASSWORD_FILE` | – | Optional broker login (together) |
+| `MQTT_USERNAME` (alias `MQTT_USER`), `MQTT_PASSWORD` or `MQTT_PASSWORD_FILE` | – | Optional broker login, user and password together. `MQTT_PASSWORD_FILE` wins over `MQTT_PASSWORD`; `MQTT_USERNAME` over `MQTT_USER` |
 | `MQTT_CLIENT_ID` | `wattpilot2mqtt` | MQTT client id |
 | `MQTT_TOPIC_BASE` | `wattpilot` | Base topic |
 | `MQTT_PROPERTIES` | `nrg car wh eto amp alw lmo err` | Published properties |

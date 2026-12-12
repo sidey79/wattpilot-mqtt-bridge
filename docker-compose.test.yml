@@ -6,8 +6,10 @@ name: wattpilot-mqtt-bridge-test
 services:
   mqtt:
     image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    # Throwaway broker login: user "testuser", password "test-mqtt-password"
+    command: sh -c "mosquitto_passwd -b -c /tmp/passwd testuser test-mqtt-password && chmod 644 /tmp/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf"
     volumes:
-      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto-auth.conf:/mosquitto/config/mosquitto.conf:ro
 
   mock:
     build: .
@@ -26,3 +28,5 @@ services:
       WATTPILOT_HOST: mock:8080
       WATTPILOT_PASSWORD: test-only-password
       MQTT_URL: mqtt://mqtt:1883
+      MQTT_USER: testuser
+      MQTT_PASSWORD: test-mqtt-password

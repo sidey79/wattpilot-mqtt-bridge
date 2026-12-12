@@ -57,7 +57,7 @@ def parse_mqtt_url(url: str) -> tuple[str, int]:
     if parts.scheme != "mqtt" or not parts.hostname:
         raise ConfigError("MQTT_URL must look like mqtt://host:1883 (TLS is not supported)")
     if parts.username or parts.password:
-        raise ConfigError("MQTT_URL must not contain credentials; use MQTT_USERNAME/MQTT_PASSWORD_FILE")
+        raise ConfigError("MQTT_URL must not contain credentials; use MQTT_USERNAME and MQTT_PASSWORD or MQTT_PASSWORD_FILE")
     return parts.hostname, parts.port or 1883
 
 
@@ -85,11 +85,14 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     password = resolve_wattpilot_password(e)
 
     mqtt_host, mqtt_port = parse_mqtt_url(e.get("MQTT_URL", "mqtt://fhem:1883"))
-    username = e.get("MQTT_USERNAME") or None
-    mqtt_password_file = e.get("MQTT_PASSWORD_FILE") or None
-    mqtt_password = read_secret_file(mqtt_password_file, "MQTT password") if mqtt_password_file else None
+    username = e.get("MQTT_USERNAME") or e.get("MQTT_USER") or None
+    mqtt_password_file = (e.get("MQTT_PASSWORD_FILE") or "").strip()
+    if mqtt_password_file:
+        mqtt_password: str | None = read_secret_file(mqtt_password_file, "MQTT password")
+    else:
+        mqtt_password = e.get("MQTT_PASSWORD") or None
     if (username is None) != (mqtt_password is None):
-        raise ConfigError("MQTT_USERNAME and MQTT_PASSWORD_FILE must be set together")
+        raise ConfigError("MQTT user and MQTT password (MQTT_PASSWORD or MQTT_PASSWORD_FILE) must be set together")
 
     return Config(
         wattpilot_host=host,

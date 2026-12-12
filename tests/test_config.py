@@ -68,3 +68,32 @@ class ConfigTest(unittest.TestCase):
     def test_mqtt_credentials_must_pair(self) -> None:
         with self.assertRaises(ConfigError):
             load_config(self.env(MQTT_USERNAME="fhem"))
+
+
+class MqttLoginTest(unittest.TestCase):
+    BASE = {"WATTPILOT_HOST": "h", "WATTPILOT_PASSWORD": "wp-secret"}
+
+    def test_user_alias_and_password_env(self) -> None:
+        cfg = load_config({**self.BASE, "MQTT_USER": "fhem", "MQTT_PASSWORD": "mq-secret"})
+        self.assertEqual((cfg.mqtt_username, cfg.mqtt_password), ("fhem", "mq-secret"))
+
+    def test_username_wins_over_user(self) -> None:
+        cfg = load_config({**self.BASE, "MQTT_USERNAME": "a", "MQTT_USER": "b", "MQTT_PASSWORD": "x"})
+        self.assertEqual(cfg.mqtt_username, "a")
+
+    def test_password_file_wins_over_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pw = Path(tmp) / "mq"
+            pw.write_text("from-file\n", encoding="utf-8")
+            cfg = load_config({**self.BASE, "MQTT_USER": "u", "MQTT_PASSWORD": "from-env", "MQTT_PASSWORD_FILE": str(pw)})
+        self.assertEqual(cfg.mqtt_password, "from-file")
+
+    def test_must_be_set_together_without_leaking(self) -> None:
+        for env in ({"MQTT_PASSWORD": "mq-secret"}, {"MQTT_USER": "u"}):
+            with self.assertRaises(ConfigError) as ctx:
+                load_config({**self.BASE, **env})
+            self.assertNotIn("mq-secret", str(ctx.exception))
+
+    def test_anonymous_by_default(self) -> None:
+        cfg = load_config(self.BASE)
+        self.assertEqual((cfg.mqtt_username, cfg.mqtt_password), (None, None))
