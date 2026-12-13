@@ -45,3 +45,17 @@ def next_trip_seconds(departure: datetime.time, tds: object, dst_active: bool) -
     except (TypeError, ValueError):
         scheme = 0
     return seconds + 3600 if scheme in (1, 2) and dst_active else seconds
+
+
+_TRUE = {"true", "1", "on"}
+_FALSE = {"false", "0", "off"}
+
+
+def parse_bool(payload: str) -> bool:
+    """``true``/``false``, ``1``/``0``, ``on``/``off`` (case-insensitive); anything else is rejected."""
+    text = payload.strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise PayloadError("payload must be true/false, 1/0 or on/off")

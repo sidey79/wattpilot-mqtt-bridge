@@ -44,3 +44,20 @@ class NextTripSecondsTest(unittest.TestCase):
         self.assertEqual(next_trip_seconds(six, 2, True), 25200)
         self.assertEqual(next_trip_seconds(six, 0, True), 21600)
         self.assertEqual(next_trip_seconds(six, None, True), 21600)
+
+
+class BoolTest(unittest.TestCase):
+    def test_accepted(self) -> None:
+        from wattpilot_mqtt_bridge.commands import parse_bool
+
+        for t in ("true", "TRUE", "True", "1", "on", "ON", " On "):
+            self.assertIs(parse_bool(t), True, t)
+        for f in ("false", "FALSE", "0", "off", "Off"):
+            self.assertIs(parse_bool(f), False, f)
+
+    def test_rejected(self) -> None:
+        from wattpilot_mqtt_bridge.commands import parse_bool
+
+        for bad in ("", "yes", "no", "2", "-1", "truee", "null", "t"):
+            with self.assertRaises(PayloadError, msg=bad):
+                parse_bool(bad)

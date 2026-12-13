@@ -13,7 +13,7 @@ import aiomqtt
 from wattpilot_api.exceptions import WattpilotError
 from wattpilot_api.mqtt import MqttBridge
 
-from .commands import PayloadError, next_trip_seconds, parse_departure, parse_energy_wh
+from .commands import PayloadError, next_trip_seconds, parse_bool, parse_departure, parse_energy_wh
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ class GuardedMqttBridge(MqttBridge):
                 self._subst(self._config.topic_property_set, {"propName": "+"}),
                 self._topic("nexttrip/departure/set"),
                 self._topic("nexttrip/energy/set"),
+                self._topic("nexttrip/continue/set"),
             ]
         else:
             _LOGGER.info("Read-only mode: only the refresh topic is subscribed")
@@ -103,6 +104,8 @@ class GuardedMqttBridge(MqttBridge):
                 await self._set_departure(_payload_text(message))
             elif topic == self._topic("nexttrip/energy/set"):
                 await self._set_energy(_payload_text(message))
+            elif topic == self._topic("nexttrip/continue/set"):
+                await self._set_continue(_payload_text(message))
             else:
                 await super()._on_mqtt_message(message)
         except asyncio.CancelledError:
@@ -195,3 +198,17 @@ class GuardedMqttBridge(MqttBridge):
                 await self._availability_task
             self._availability_task = None
         await super().stop()
+
+    async def _set_continue(self, payload: str) -> None:
+        try:
+            value = parse_bool(payload)
+        except PayloadError as exc:
+            _LOGGER.warning("Rejected nexttrip/continue: %s", exc)
+            return
+        _LOGGER.info("MQTT set command: nexttrip continue (fre) = %s", str(value).lower())
+        try:
+            # fre has no rw flag in the library definition, so the generic property topics reject it;
+            # only this dedicated topic writes it.
+            await self._wp.set_property("fre", value)
+        except WattpilotError as exc:
+            _LOGGER.error("MQTT set command for next trip continue failed: %s", exc)

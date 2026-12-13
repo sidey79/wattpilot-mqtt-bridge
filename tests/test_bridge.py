@@ -190,3 +190,53 @@ class RealDstCheckTest(unittest.TestCase):
         asyncio.run(bridge._on_mqtt_message(message("wattpilot/nexttrip/departure/set", b"06:00")))
         value = wp.set_property.await_args.args[1]
         self.assertIn(value, (21600, 25200))  # without TypeError, winter or summer
+
+
+class ContinueTest(unittest.TestCase):
+    def run_cmd(self, write_enabled: bool, topic: str, payload: bytes) -> MagicMock:
+        bridge, wp = make(write_enabled)
+        asyncio.run(bridge._on_mqtt_message(message(topic, payload)))
+        return wp
+
+    def test_writes_fre_as_bool(self) -> None:
+        wp = self.run_cmd(True, "wattpilot/nexttrip/continue/set", b"OFF")
+        wp.set_property.assert_awaited_once_with("fre", False)
+        wp = self.run_cmd(True, "wattpilot/nexttrip/continue/set", b"1")
+        wp.set_property.assert_awaited_once_with("fre", True)
+        self.assertIs(wp.set_property.await_args.args[1], True)
+
+    def test_invalid_payload_rejected(self) -> None:
+        wp = self.run_cmd(True, "wattpilot/nexttrip/continue/set", b"maybe")
+        wp.set_property.assert_not_called()
+
+    def test_blocked_without_write_enabled(self) -> None:
+        wp = self.run_cmd(False, "wattpilot/nexttrip/continue/set", b"true")
+        wp.set_property.assert_not_called()
+
+    def test_generic_property_topic_still_rejects_fre(self) -> None:
+        wp = self.run_cmd(True, "wattpilot/properties/fre/set", b"false")
+        wp.set_property.assert_not_called()
+
+    def test_subscribed_only_with_write_enabled(self) -> None:
+        for enabled, expected in ((True, True), (False, False)):
+            bridge, wp = make(enabled)
+            wp.connected = False
+            client = MagicMock()
+            client.__aenter__ = AsyncMock(return_value=client)
+            client.__aexit__ = AsyncMock(return_value=None)
+            client.publish = AsyncMock()
+            client.subscribe = AsyncMock()
+            client.messages = _Silent()
+            wp.all_properties = {}
+
+            async def go() -> None:
+                from unittest.mock import patch
+
+                with patch("wattpilot_mqtt_bridge.bridge.aiomqtt.Client", return_value=client):
+                    await bridge.start()
+                    await bridge.stop()
+
+            asyncio.run(go())
+            topics = [c.args[0] for c in client.subscribe.await_args_list]
+            self.assertEqual("wattpilot/nexttrip/continue/set" in topics, expected)
+            self.assertIn("wattpilot/refresh/set", topics)

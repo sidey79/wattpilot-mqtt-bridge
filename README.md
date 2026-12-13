@@ -86,9 +86,16 @@ Mapping for the MQTT2_DEVICE `pv.Wattpilot` (`fhem-config`, `cfg/fhem_2_energie.
 | --- | --- | --- |
 | `<base>/nexttrip/departure/set` | `HH:MM` (00:00-23:59, strict) | writes `ftt` (seconds since midnight) |
 | `<base>/nexttrip/energy/set` | kWh, decimal point or comma, 0-100 | writes `fte` in **Wh** (`21.6` -> `21600`), `esk` is not touched |
+| `<base>/nexttrip/continue/set` | `true`/`false` (also `1`/`0`, `on`/`off`, any case) | writes `fre` ("Laden fortsetzen") as boolean |
 
 Invalid payloads are rejected and logged; a command the wallbox refuses is logged and does not stop the bridge.
 `wattpilot-api`'s `set_next_trip_energy` (kWh) is deliberately not used, `fte` is in Wh.
+
+`fre`: from observation of a real wallbox it is the app setting "Laden fortsetzen" (next trip); it flips at the
+switch times and `lps` changes 5 -> 6 with it. This is not documented by `wattpilot-api`, which lists `fre`
+without description and without write access. The generic `properties/fre/set` topic therefore still rejects it
+("not writable"); only `nexttrip/continue/set` writes it. To read it, add `fre` to `MQTT_PROPERTIES`
+(state topic `<base>/properties/fre/state`, `true`/`false`); the default list is unchanged.
 
 Daylight saving time: with `tds` = 1 or 2 and local summer time active, 3600 s are added to `ftt`.
 `wattpilot-api` 1.6.1 intends this too but never applies it (its `dst()` check is always empty), so the

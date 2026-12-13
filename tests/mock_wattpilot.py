@@ -18,7 +18,7 @@ from wattpilot_api.models import AuthHashType
 
 SERIAL = "91234567"
 NRG = [231, 232, 230, 1, 10, 0, 0, 2300, 0, 0, 0, 2300, 1, 1, 1, 1]
-FULL_STATUS = {"ftt": 0, "fte": 0, "tds": 1, "wss": "SecretSSID0", "cak": "secret-cloud-key", "car": 2, "wh": 1234.5, "eto": 56789000, "amp": 10, "alw": True, "lmo": 3, "err": 0, "nrg": NRG}
+FULL_STATUS = {"fre": True, "ftt": 0, "fte": 0, "tds": 1, "wss": "SecretSSID0", "cak": "secret-cloud-key", "car": 2, "wh": 1234.5, "eto": 56789000, "amp": 10, "alw": True, "lmo": 3, "err": 0, "nrg": NRG}
 
 
 class MockWattpilot:
