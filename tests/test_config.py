@@ -15,7 +15,7 @@ class ConfigTest(unittest.TestCase):
     def env(self, **extra: str) -> dict[str, str]:
         return {"WATTPILOT_HOST": "10.0.0.1", "WATTPILOT_PASSWORD_FILE": str(self.pw), **extra}
 
-    def test_defaults_are_read_only_and_match_fhem(self) -> None:
+    def test_defaults_are_read_only_with_full_property_list(self) -> None:
         cfg = load_config(self.env())
         self.assertEqual(cfg.wattpilot_password, "test-secret")  # trailing newline stripped
         self.assertFalse(cfg.write_enabled)
@@ -23,6 +23,10 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.client_id, "wattpilot2mqtt")
         self.assertEqual(cfg.base_topic, "wattpilot")
         self.assertEqual(" ".join(cfg.properties), DEFAULT_PROPERTIES)
+        self.assertEqual(
+            cfg.properties,
+            "nrg car wh eto amp alw lmo err frc psm ftt fte esk cco fre fwv rssi".split(),
+        )
 
     def test_write_switch(self) -> None:
         self.assertTrue(load_config(self.env(WATTPILOT_WRITE_ENABLED="true")).write_enabled)
@@ -97,3 +101,16 @@ class MqttLoginTest(unittest.TestCase):
     def test_anonymous_by_default(self) -> None:
         cfg = load_config(self.BASE)
         self.assertEqual((cfg.mqtt_username, cfg.mqtt_password), (None, None))
+
+
+class LogChangesTest(unittest.TestCase):
+    def test_default_off_and_on(self) -> None:
+        base = {"WATTPILOT_HOST": "h", "WATTPILOT_PASSWORD": "x"}
+        self.assertFalse(load_config(base).log_changes)
+        self.assertTrue(load_config({**base, "WATTPILOT_LOG_CHANGES": "true"}).log_changes)
+
+
+class PropertyOverrideTest(unittest.TestCase):
+    def test_override_replaces_default(self) -> None:
+        cfg = load_config({"WATTPILOT_HOST": "h", "WATTPILOT_PASSWORD": "x", "MQTT_PROPERTIES": "nrg car"})
+        self.assertEqual(cfg.properties, ["nrg", "car"])
