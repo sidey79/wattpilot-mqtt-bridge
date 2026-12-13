@@ -1,4 +1,4 @@
-wattpilot-api==1.6.1
+wattpilot-api==1.7.0
 aiomqtt==2.5.1
 paho-mqtt==2.2.0
 bcrypt==5.1.0
