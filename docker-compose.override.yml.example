@@ -1,5 +1,5 @@
 # Copy to docker-compose.override.yml (ignored by Git, loaded automatically by `docker compose`):
-# attaches the bridge to the smart home network and uses the FHEM MQTT2_SERVER as broker.
+# attaches the bridge to an existing Docker network and uses the broker given in FHEM_MQTT_URL.
 # Do not combine with docker-compose.mqtt.yml (own Mosquitto, sets MQTT_URL).
 services:
   bridge:

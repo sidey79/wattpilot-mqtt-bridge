@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Properties FHEM's pv.Wattpilot (MQTT2_DEVICE) reads. "nrg" also yields nrg_ptotal (child property).
-DEFAULT_PROPERTIES = "nrg car wh eto amp alw lmo err"
+# Properties published by default. "nrg" also yields nrg_ptotal etc. (child properties).
+DEFAULT_PROPERTIES = "nrg car wh eto amp alw lmo err frc psm ftt fte esk cco fre fwv rssi"
 
 
 class ConfigError(ValueError):

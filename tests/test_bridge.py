@@ -240,3 +240,14 @@ class ContinueTest(unittest.TestCase):
             topics = [c.args[0] for c in client.subscribe.await_args_list]
             self.assertEqual("wattpilot/nexttrip/continue/set" in topics, expected)
             self.assertIn("wattpilot/refresh/set", topics)
+
+
+class DefaultPropertiesTest(unittest.TestCase):
+    def test_default_properties_are_known_and_special_topics_still_work(self) -> None:
+        from wattpilot_mqtt_bridge.config import DEFAULT_PROPERTIES
+
+        api = load_api_definition(split_properties=True)
+        for name in DEFAULT_PROPERTIES.split():
+            self.assertIn(name, api.properties, name)
+        for name in ("fre", "ftt", "fte", "esk", "cco"):
+            self.assertIn(name, DEFAULT_PROPERTIES.split())

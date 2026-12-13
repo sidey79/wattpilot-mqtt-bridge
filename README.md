@@ -1,8 +1,10 @@
 # wattpilot-mqtt-bridge
 
-Docker bridge from the **Fronius Wattpilot (Flex)** wallbox to MQTT, built for the `MQTT2_SERVER` of
-[FHEM](https://fhem.de). The wallbox has no local HTTP/JSON API, only a WebSocket (`ws://<host>/ws`,
-bcrypt login on the Flex), so FHEM cannot read it directly.
+Docker bridge from the **Fronius Wattpilot (Flex)** wallbox to **MQTT**. The wallbox has no local
+HTTP/JSON API, only a WebSocket (`ws://<host>/ws`, bcrypt login on the Flex). The bridge logs in, publishes
+the wallbox state to an MQTT broker and, if enabled, accepts commands from there. Any MQTT client can use
+it, for example Home Assistant, Node-RED, openHAB or FHEM (see [docs/fhem.md](docs/fhem.md) for a FHEM
+`MQTT2_DEVICE` example).
 
 The bridge is a thin wrapper around [`wattpilot-api`](https://github.com/tinkerologie/wattpilot-api)
 1.6.1 (Apache-2.0, pinned in `requirements.txt`). It reuses the library's `Wattpilot` client and
@@ -37,7 +39,7 @@ cp .env.example .env   # then set WATTPILOT_PASSWORD and WATTPILOT_HOST in .env
 mkdir secrets && umask 077 && printf "%s" "<wattpilot password>" > secrets/wattpilot_password
 sudo chown 65532 secrets/wattpilot_password
 #   docker compose -f docker-compose.yml -f docker-compose.secret.yml up -d
-cp docker-compose.override.yml.example docker-compose.override.yml   # smarthome network + FHEM broker
+cp docker-compose.override.yml.example docker-compose.override.yml   # join an existing Docker network, set the broker URL
 docker compose up -d --build
 ```
 
@@ -52,31 +54,55 @@ adds only a Mosquitto.
 | `WATTPILOT_HOST` | – | Wallbox host/IP (required) |
 | `WATTPILOT_PASSWORD` | – | Wallbox password (alternative to the file) |
 | `WATTPILOT_PASSWORD_FILE` | `/run/secrets/wattpilot_password` if present | Password file; wins over `WATTPILOT_PASSWORD` |
-| `MQTT_URL` | `mqtt://fhem:1883` | Broker (no TLS, no credentials in the URL) |
+| `MQTT_URL` | `mqtt://fhem:1883` | Broker URL, set it to your broker (no TLS, no credentials in the URL) |
 | `MQTT_USERNAME` (alias `MQTT_USER`), `MQTT_PASSWORD` or `MQTT_PASSWORD_FILE` | – | Optional broker login, user and password together. `MQTT_PASSWORD_FILE` wins over `MQTT_PASSWORD`; `MQTT_USERNAME` over `MQTT_USER` |
 | `MQTT_CLIENT_ID` | `wattpilot2mqtt` | MQTT client id |
 | `MQTT_TOPIC_BASE` | `wattpilot` | Base topic |
-| `MQTT_PROPERTIES` | `nrg car wh eto amp alw lmo err` | Published properties |
+| `MQTT_PROPERTIES` | `nrg car wh eto amp alw lmo err frc psm ftt fte esk cco fre fwv rssi` (optional override) | Published properties |
 | `WATTPILOT_WRITE_ENABLED` | `false` | Allow `…/set` |
 | `WATTPILOT_LOG_CHANGES` | `false` | Log property changes (diagnosis, sensitive values hidden) |
 | `LOG_LEVEL` | `info` | |
 
-## Topics and FHEM readings
+## Topics
 
-Topics: `<base>/available` (`online`/`offline`), `<base>/properties/<name>/state` (retained).
-Mapping for the MQTT2_DEVICE `pv.Wattpilot` (`fhem-config`, `cfg/fhem_2_energie.cfg`, `devicetopic wattpilot`):
+All topics are below `<base>` (`MQTT_TOPIC_BASE`, default `wattpilot`) and retained unless noted.
 
-| Topic | Reading | Note |
+| Topic | Direction | Meaning |
 | --- | --- | --- |
-| `wattpilot/available` | `availability` | `online`/`offline` |
-| `wattpilot/properties/car/state` | `car_state` | text, e.g. `Idle`, `Charging`, `WaitCar`, `Complete` |
-| `wattpilot/properties/nrg_ptotal/state` | `power` | W, child of `nrg` (the whole `nrg` array is published too) |
-| `wattpilot/properties/wh/state` | `energy_session` | Wh → kWh in FHEM |
-| `wattpilot/properties/eto/state` | `energy_total` | Wh → kWh in FHEM |
-| `wattpilot/properties/amp/state` | `current_limit` | A |
-| `wattpilot/properties/alw/state` | `allow_charging` | `true`/`false` |
-| `wattpilot/properties/lmo/state` | `mode` | text, e.g. `Default`, `Eco`, `NextTrip` |
-| `wattpilot/properties/err/state` | `error` | text, `None` when ok |
+| `<base>/available` | read | `online` / `offline` (follows the wallbox connection) |
+| `<base>/properties/<name>/state` | read | value of a published property (see below) |
+| `<base>/properties/<name>/set` | write | set a writable property (needs `WATTPILOT_WRITE_ENABLED=true`) |
+| `<base>/nexttrip/departure/set`, `…/energy/set`, `…/continue/set` | write | next trip, see below |
+| `<base>/refresh/set` | command | publish the last known state again, see below |
+
+Values are plain text; boolean and array properties are JSON (`true`/`false`, `[1, 2]`), properties with
+a value map are published by name (for example `car` as `Idle`, `Charging`, `WaitCar`, `Complete`, `lmo`
+as `Default`, `Awattar`, `AutomaticStop`). `nrg` also yields the split values `nrg_ul1` ... `nrg_ptotal`
+(voltages, currents, powers in W, power factors).
+
+Default `MQTT_PROPERTIES` (`nrg car wh eto amp alw lmo err frc psm ftt fte esk cco fre fwv rssi`):
+
+| Property | Meaning |
+| --- | --- |
+| `nrg` | electrical values (array) plus split values such as `nrg_ptotal` (W) |
+| `car` | car state |
+| `wh`, `eto` | energy of the current session / total, in Wh |
+| `amp` | charging current limit, A |
+| `alw` | charging allowed |
+| `lmo` | logic mode (`Default`, `Awattar`, `AutomaticStop`) |
+| `err` | error state |
+| `frc` | force state (`Neutral`, `Off`, `On`) |
+| `psm` | phase switch mode (`Auto`, `Force_1`, `Force_3`) |
+| `ftt`, `fte` | next trip: departure (seconds since midnight, raw) and minimum energy (Wh) |
+| `esk` | next trip unit in the app: `true` = kWh, `false` = km |
+| `cco` | car consumption (kWh/100 km), used by the app to convert km |
+| `fre` | next trip "continue charging" (see below) |
+| `fwv` | firmware version |
+| `rssi` | WLAN signal strength, dBm |
+
+Writable through `<base>/properties/<name>/set`: the properties the library marks as read/write, for example
+`amp`, `lmo`, `frc`, `psm`, `esk`, `cco`. `ftt`, `fte` and `fre` are written only through the `nexttrip/*`
+topics.
 
 ## Next trip, refresh and change log
 
@@ -94,18 +120,18 @@ Invalid payloads are rejected and logged; a command the wallbox refuses is logge
 `fre`: from observation of a real wallbox it is the app setting "Laden fortsetzen" (next trip); it flips at the
 switch times and `lps` changes 5 -> 6 with it. This is not documented by `wattpilot-api`, which lists `fre`
 without description and without write access. The generic `properties/fre/set` topic therefore still rejects it
-("not writable"); only `nexttrip/continue/set` writes it. To read it, add `fre` to `MQTT_PROPERTIES`
-(state topic `<base>/properties/fre/state`, `true`/`false`); the default list is unchanged.
+("not writable"); only `nexttrip/continue/set` writes it. It is published in the default `MQTT_PROPERTIES`
+(state topic `<base>/properties/fre/state`, `true`/`false`).
 
 Daylight saving time: with `tds` = 1 or 2 and local summer time active, 3600 s are added to `ftt`.
 `wattpilot-api` 1.6.1 intends this too but never applies it (its `dst()` check is always empty), so the
 bridge does it. Set `TZ` (e.g. `Europe/Berlin`) in the container, otherwise UTC is assumed and no
 correction happens. This rule is not yet verified against a real wallbox in summer.
-`ftt` and `fte` are published only if you add them to `MQTT_PROPERTIES`; `ftt` is the raw wallbox value.
+`ftt` is published as the raw wallbox value (without the summer-time correction).
 
 **Refresh:** any payload on `<base>/refresh/set` publishes all configured `MQTT_PROPERTIES` (and `available`)
 again, retained, from the library's last known state. This is **not** a new query to the wallbox, only the
-last state the bridge has seen. It helps, for example, after a FHEM restart. It is always subscribed, also
+last state the bridge has seen. It helps, for example, after a subscriber (or broker) restart. It is always subscribed, also
 without write access.
 
 **`WATTPILOT_LOG_CHANGES`** (default `false`): diagnosis only. When `true`, every change of any wallbox
