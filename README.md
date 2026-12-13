@@ -58,6 +58,7 @@ adds only a Mosquitto.
 | `MQTT_TOPIC_BASE` | `wattpilot` | Base topic |
 | `MQTT_PROPERTIES` | `nrg car wh eto amp alw lmo err` | Published properties |
 | `WATTPILOT_WRITE_ENABLED` | `false` | Allow `…/set` |
+| `WATTPILOT_LOG_CHANGES` | `false` | Log property changes (diagnosis, sensitive values hidden) |
 | `LOG_LEVEL` | `info` | |
 
 ## Topics and FHEM readings
@@ -76,6 +77,35 @@ Mapping for the MQTT2_DEVICE `pv.Wattpilot` (`fhem-config`, `cfg/fhem_2_energie.
 | `wattpilot/properties/alw/state` | `allow_charging` | `true`/`false` |
 | `wattpilot/properties/lmo/state` | `mode` | text, e.g. `Default`, `Eco`, `NextTrip` |
 | `wattpilot/properties/err/state` | `error` | text, `None` when ok |
+
+## Next trip, refresh and change log
+
+**Next trip** (only with `WATTPILOT_WRITE_ENABLED=true`; otherwise these topics are not subscribed):
+
+| Topic | Payload | Effect |
+| --- | --- | --- |
+| `<base>/nexttrip/departure/set` | `HH:MM` (00:00-23:59, strict) | writes `ftt` (seconds since midnight) |
+| `<base>/nexttrip/energy/set` | kWh, decimal point or comma, 0-100 | writes `fte` in **Wh** (`21.6` -> `21600`), `esk` is not touched |
+
+Invalid payloads are rejected and logged; a command the wallbox refuses is logged and does not stop the bridge.
+`wattpilot-api`'s `set_next_trip_energy` (kWh) is deliberately not used, `fte` is in Wh.
+
+Daylight saving time: with `tds` = 1 or 2 and local summer time active, 3600 s are added to `ftt`.
+`wattpilot-api` 1.6.1 intends this too but never applies it (its `dst()` check is always empty), so the
+bridge does it. Set `TZ` (e.g. `Europe/Berlin`) in the container, otherwise UTC is assumed and no
+correction happens. This rule is not yet verified against a real wallbox in summer.
+`ftt` and `fte` are published only if you add them to `MQTT_PROPERTIES`; `ftt` is the raw wallbox value.
+
+**Refresh:** any payload on `<base>/refresh/set` publishes all configured `MQTT_PROPERTIES` (and `available`)
+again, retained, from the library's last known state. This is **not** a new query to the wallbox, only the
+last state the bridge has seen. It helps, for example, after a FHEM restart. It is always subscribed, also
+without write access.
+
+**`WATTPILOT_LOG_CHANGES`** (default `false`): diagnosis only. When `true`, every change of any wallbox
+property (also those not in `MQTT_PROPERTIES`) is logged on INFO with name and new value, values over 60
+characters are shortened. Values of sensitive properties (cloud key, WLAN/SSID/MAC data, cards, names
+matching `wifi*`, `ssid*`, `pass*`, `pwd*`, `key*`, `token*`, `auth*`, `hash*` and more) are shown as
+`<hidden>`. Initial values after a connect are not logged. Leave it off in normal operation.
 
 ## Development
 

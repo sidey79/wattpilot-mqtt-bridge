@@ -28,5 +28,8 @@ services:
       WATTPILOT_HOST: mock:8080
       WATTPILOT_PASSWORD: test-only-password
       MQTT_URL: mqtt://mqtt:1883
+      WATTPILOT_WRITE_ENABLED: "true"
+      WATTPILOT_LOG_CHANGES: "true"
+      TZ: Europe/Berlin
       MQTT_USER: testuser
       MQTT_PASSWORD: test-mqtt-password

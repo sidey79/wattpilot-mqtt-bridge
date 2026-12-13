@@ -18,7 +18,7 @@ from wattpilot_api.models import AuthHashType
 
 SERIAL = "91234567"
 NRG = [231, 232, 230, 1, 10, 0, 0, 2300, 0, 0, 0, 2300, 1, 1, 1, 1]
-FULL_STATUS = {"car": 2, "wh": 1234.5, "eto": 56789000, "amp": 10, "alw": True, "lmo": 3, "err": 0, "nrg": NRG}
+FULL_STATUS = {"ftt": 0, "fte": 0, "tds": 1, "wss": "SecretSSID0", "cak": "secret-cloud-key", "car": 2, "wh": 1234.5, "eto": 56789000, "amp": 10, "alw": True, "lmo": 3, "err": 0, "nrg": NRG}
 
 
 class MockWattpilot:
@@ -27,6 +27,7 @@ class MockWattpilot:
         self.tick = tick
         self.received: list[str] = []
         self.login_failures = 0
+        self.set_values: dict[str, object] = {}
 
     async def handler(self, ws: websockets.ServerConnection) -> None:
         await ws.send(json.dumps({"type": "hello", "serial": SERIAL, "hostname": "Wattpilot_" + SERIAL,
@@ -47,9 +48,21 @@ class MockWattpilot:
         ticker = asyncio.create_task(self._deltas(ws))
         try:
             async for raw in ws:
-                self.received.append(json.loads(raw).get("type", "?"))
+                msg = json.loads(raw)
+                self.received.append(msg.get("type", "?"))
+                if msg.get("type") == "securedMsg":
+                    await self._set_value(ws, msg)
         finally:
             ticker.cancel()
+
+    async def _set_value(self, ws: websockets.ServerConnection, msg: dict) -> None:
+        inner = json.loads(msg["data"])
+        if inner.get("type") != "setValue":
+            return
+        self.set_values[inner["key"]] = inner["value"]
+        print(f"setValue {inner['key']}={inner['value']}", flush=True)
+        await ws.send(json.dumps({"type": "response", "requestId": msg["requestId"], "success": True,
+                                  "status": {inner["key"]: inner["value"]}}))
 
     async def _deltas(self, ws: websockets.ServerConnection) -> None:
         power = 2300
@@ -58,7 +71,8 @@ class MockWattpilot:
             power += 100
             nrg = list(NRG)
             nrg[11] = power
-            await ws.send(json.dumps({"type": "deltaStatus", "status": {"nrg": nrg}}))
+            status = {"nrg": nrg, "wss": f"SecretSSID{power}"}
+            await ws.send(json.dumps({"type": "deltaStatus", "status": status}))
 
     async def serve(self, port: int, host: str = "0.0.0.0"):
         return await websockets.serve(self.handler, host, port)

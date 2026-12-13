@@ -5,13 +5,22 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
 import aiomqtt
+from wattpilot_api.exceptions import WattpilotError
 from wattpilot_api.mqtt import MqttBridge
 
+from .commands import PayloadError, next_trip_seconds, parse_departure, parse_energy_wh
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _payload_text(message: Any) -> str:
+    raw = message.payload
+    return raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
 
 
 class GuardedMqttBridge(MqttBridge):
@@ -56,12 +65,19 @@ class GuardedMqttBridge(MqttBridge):
         # online only once the wallbox is logged in and its properties are known
         await self._sync_availability()
 
+        topics = [self._topic("refresh/set")]
         if self._write_enabled:
             _LOGGER.warning("Write commands are ENABLED (WATTPILOT_WRITE_ENABLED=true)")
-            await self._client.subscribe(self._subst(self._config.topic_property_set, {"propName": "+"}))
-            self._listen_task = asyncio.create_task(self._listen_loop())
+            topics += [
+                self._subst(self._config.topic_property_set, {"propName": "+"}),
+                self._topic("nexttrip/departure/set"),
+                self._topic("nexttrip/energy/set"),
+            ]
         else:
-            _LOGGER.info("Read-only mode: not subscribing to set topics")
+            _LOGGER.info("Read-only mode: only the refresh topic is subscribed")
+        for topic in topics:
+            await self._client.subscribe(topic)
+        self._listen_task = asyncio.create_task(self._listen_loop())
 
         if not self._properties:
             self._properties = list(self._wp.all_properties.keys())
@@ -73,10 +89,68 @@ class GuardedMqttBridge(MqttBridge):
                 await self.publish_property(pd, self._wp.all_properties[name])
         self._availability_task = asyncio.create_task(self._watch_availability())
 
+    def _topic(self, suffix: str) -> str:
+        return f"{self._config.topic_base}/{suffix}"
+
     async def _on_mqtt_message(self, message: aiomqtt.Message) -> None:
-        if not self._write_enabled:
+        topic = str(message.topic)
+        try:
+            if topic == self._topic("refresh/set"):
+                await self.refresh()
+            elif not self._write_enabled:
+                return
+            elif topic == self._topic("nexttrip/departure/set"):
+                await self._set_departure(_payload_text(message))
+            elif topic == self._topic("nexttrip/energy/set"):
+                await self._set_energy(_payload_text(message))
+            else:
+                await super()._on_mqtt_message(message)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one bad command must not stop the listener
+            _LOGGER.error("MQTT command on %s failed: %s", topic, type(exc).__name__)
+
+    async def refresh(self) -> None:
+        """Publish the last known state again. No new query to the wallbox."""
+        self._availability = None  # also re-publish available
+        await self._sync_availability()
+        count = 0
+        for name in self._properties:
+            pd = self._api_def.properties.get(name)
+            if pd is not None and name in self._wp.all_properties:
+                await self.publish_property(pd, self._wp.all_properties[name])
+                count += 1
+        _LOGGER.info("Refresh: published %d properties from the last known state", count)
+
+    async def _set_departure(self, payload: str) -> None:
+        try:
+            departure = parse_departure(payload)
+        except PayloadError as exc:
+            _LOGGER.warning("Rejected nexttrip/departure: %s", exc)
             return
-        await super()._on_mqtt_message(message)
+        _LOGGER.info("MQTT set command: nexttrip departure = %s", departure.strftime("%H:%M"))
+        ftt = next_trip_seconds(departure, self._wp.all_properties.get("tds"), self._dst_active())
+        try:
+            await self._wp.set_property("ftt", ftt)
+        except WattpilotError as exc:
+            _LOGGER.error("MQTT set command for next trip departure failed: %s", exc)
+
+    @staticmethod
+    def _dst_active() -> bool:
+        return time.localtime().tm_isdst > 0  # local time zone from TZ
+
+    async def _set_energy(self, payload: str) -> None:
+        try:
+            wh = parse_energy_wh(payload)
+        except PayloadError as exc:
+            _LOGGER.warning("Rejected nexttrip/energy: %s", exc)
+            return
+        _LOGGER.info("MQTT set command: nexttrip energy = %d Wh", wh)
+        try:
+            # fte is in Wh; wp.set_next_trip_energy would write kWh and is not used. esk stays untouched.
+            await self._wp.set_property("fte", wh)
+        except WattpilotError as exc:
+            _LOGGER.error("MQTT set command for next trip energy failed: %s", exc)
 
     def _on_publish_done(self, task: asyncio.Task[None]) -> None:
         failed = not task.cancelled() and task.exception() is not None

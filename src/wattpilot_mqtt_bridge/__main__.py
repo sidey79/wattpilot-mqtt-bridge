@@ -12,6 +12,7 @@ from wattpilot_api.models import MqttConfig
 
 from . import __version__
 from .bridge import GuardedMqttBridge
+from .changelog import ChangeLogger
 from .config import Config, ConfigError, load_config
 
 _LOGGER = logging.getLogger("wattpilot_mqtt_bridge")
@@ -55,6 +56,10 @@ async def run(cfg: Config) -> int:
         _LOGGER.error("MQTT broker unreachable (%s)", type(exc).__name__)
         return EXIT_BROKER
     _LOGGER.info("Bridge running: %s -> mqtt://%s:%d/%s", cfg.wattpilot_host, cfg.mqtt_host, cfg.mqtt_port, cfg.base_topic)
+
+    if cfg.log_changes:
+        wp.on_property_change(ChangeLogger())
+        _LOGGER.info("WATTPILOT_LOG_CHANGES is on: logging property changes (sensitive values hidden)")
 
     connector = asyncio.create_task(_connect_wallbox(wp, stop))
     waiters = [asyncio.create_task(stop.wait()), asyncio.create_task(failed.wait())]

@@ -97,3 +97,10 @@ class MqttLoginTest(unittest.TestCase):
     def test_anonymous_by_default(self) -> None:
         cfg = load_config(self.BASE)
         self.assertEqual((cfg.mqtt_username, cfg.mqtt_password), (None, None))
+
+
+class LogChangesTest(unittest.TestCase):
+    def test_default_off_and_on(self) -> None:
+        base = {"WATTPILOT_HOST": "h", "WATTPILOT_PASSWORD": "x"}
+        self.assertFalse(load_config(base).log_changes)
+        self.assertTrue(load_config({**base, "WATTPILOT_LOG_CHANGES": "true"}).log_changes)

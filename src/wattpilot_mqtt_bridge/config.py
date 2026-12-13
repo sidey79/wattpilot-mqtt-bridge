@@ -31,6 +31,7 @@ class Config:
     connect_timeout: float
     init_timeout: float
     log_level: str
+    log_changes: bool
 
 
 def _bool(value: str | None, default: bool = False) -> bool:
@@ -108,4 +109,5 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         connect_timeout=float(e.get("WATTPILOT_CONNECT_TIMEOUT", "30")),
         init_timeout=float(e.get("WATTPILOT_INIT_TIMEOUT", "30")),
         log_level=e.get("LOG_LEVEL", "info").upper(),
+        log_changes=_bool(e.get("WATTPILOT_LOG_CHANGES")),
     )
