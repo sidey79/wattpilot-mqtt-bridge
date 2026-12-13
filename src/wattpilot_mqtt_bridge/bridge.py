@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -39,7 +38,6 @@ class GuardedMqttBridge(MqttBridge):
         username: str | None = None,
         password: str | None = None,
         on_failure: Callable[[], None] | None = None,
-        availability_interval: float = 1.0,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -47,9 +45,9 @@ class GuardedMqttBridge(MqttBridge):
         self._username = username
         self._password = password
         self._on_failure = on_failure
-        self._availability_interval = availability_interval
         self._availability: bool | None = None
-        self._availability_task: asyncio.Task[None] | None = None
+        self._availability_lock = asyncio.Lock()
+        self._unsubscribe_connection: Callable[[], None] | None = None
 
     async def start(self) -> None:
         available_topic = self._subst(self._config.topic_available, {})
@@ -62,6 +60,8 @@ class GuardedMqttBridge(MqttBridge):
             will=aiomqtt.Will(topic=available_topic, payload="offline", retain=True),
         )
         await self._client.__aenter__()
+        # Register before the first sync so no connection change slips through in between.
+        self._unsubscribe_connection = self._wp.on_connection_change(self._on_connection_change)
         # online only once the wallbox is logged in and its properties are known
         await self._sync_availability()
 
@@ -88,7 +88,6 @@ class GuardedMqttBridge(MqttBridge):
             pd = self._api_def.properties.get(name)
             if pd is not None and name in self._wp.all_properties:
                 await self.publish_property(pd, self._wp.all_properties[name])
-        self._availability_task = asyncio.create_task(self._watch_availability())
 
     def _topic(self, suffix: str) -> str:
         return f"{self._config.topic_base}/{suffix}"
@@ -168,35 +167,30 @@ class GuardedMqttBridge(MqttBridge):
 
     async def _sync_availability(self) -> None:
         """Publish ``available`` (retained) when the wallbox state differs from the last published one."""
-        ready = self._wallbox_ready()
-        if ready == self._availability or self._client is None:
-            return
-        topic = self._subst(self._config.topic_available, {})
-        await self._client.publish(topic, payload="online" if ready else "offline", qos=0, retain=True)
-        self._availability = ready
-        _LOGGER.info("Wallbox %s, %s = %s", "connected" if ready else "disconnected", topic,
-                     "online" if ready else "offline")
-
-    async def _watch_availability(self) -> None:
-        # wattpilot-api offers no connection event; `connected` and `properties_initialized` are public.
-        while True:
-            await asyncio.sleep(self._availability_interval)
-            try:
-                await self._sync_availability()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - broker gone: let the process restart
-                _LOGGER.error("MQTT publish failed (%s)", type(exc).__name__)
-                if self._on_failure is not None:
-                    self._on_failure()
+        async with self._availability_lock:
+            ready = self._wallbox_ready()
+            if ready == self._availability or self._client is None:
                 return
+            topic = self._subst(self._config.topic_available, {})
+            await self._client.publish(topic, payload="online" if ready else "offline", qos=0, retain=True)
+            self._availability = ready
+            _LOGGER.info("Wallbox %s, %s = %s", "connected" if ready else "disconnected", topic,
+                         "online" if ready else "offline")
+
+    async def _on_connection_change(self, _connected: bool) -> None:
+        # wattpilot-api calls this on every session ready/lost edge. Publish the current wallbox state
+        # instead of the edge value, so a quick flap cannot leave a stale retained message.
+        try:
+            await self._sync_availability()
+        except Exception as exc:  # noqa: BLE001 - broker gone: let the process restart
+            _LOGGER.error("MQTT publish failed (%s)", type(exc).__name__)
+            if self._on_failure is not None:
+                self._on_failure()
 
     async def stop(self) -> None:
-        if self._availability_task is not None:
-            self._availability_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._availability_task
-            self._availability_task = None
+        if self._unsubscribe_connection is not None:
+            self._unsubscribe_connection()
+            self._unsubscribe_connection = None
         await super().stop()
 
     async def _set_continue(self, payload: str) -> None:
