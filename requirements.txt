@@ -5,4 +5,4 @@ bcrypt==5.1.0
 prompt_toolkit==3.0.53
 wcwidth==0.9.6
 websockets==17.4
-PyYAML==6.0.4
+PyYAML==6.0.5
