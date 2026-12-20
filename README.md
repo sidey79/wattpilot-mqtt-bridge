@@ -21,8 +21,10 @@ The bridge is a thin wrapper around [`wattpilot-api`](https://github.com/tinkero
   error messages name only the file path.
 - **No login retry loop.** If the wallbox rejects the login, the bridge logs it once, stays idle and does
   not try again (avoids lock-outs). Fix the file and restart.
-- Wallbox connection loss: the library reconnects with backoff. Broker loss: the process exits (code 1)
-  and Docker restarts it. MQTT last will sets `<base>/available` to `offline`.
+- Wallbox connection loss: the library reconnects with backoff. Broker loss: with `wattpilot-api` 1.9 the
+  library reconnects to the broker with backoff and the bridge publishes `available` and all properties again;
+  a failed publish still ends the process (code 1) so Docker restarts it. MQTT last will sets
+  `<base>/available` to `offline`.
 - `<base>/available` follows the wallbox connection (retained): `offline` from the start until the login
   succeeded and the properties are known, `offline` again as soon as the connection to the wallbox drops,
   `online` after the reconnect. Last published values stay as retained messages; evaluate `available`.
@@ -102,7 +104,7 @@ Default `MQTT_PROPERTIES` (`nrg car wh eto amp alw lmo err frc psm ftt fte esk c
 
 Writable through `<base>/properties/<name>/set`: the properties the library marks as read/write, for example
 `amp`, `lmo`, `frc`, `psm`, `esk`, `cco`. `ftt`, `fte` and `fre` are written only through the `nexttrip/*`
-topics.
+topics; the generic topic rejects them (`wattpilot-api` 1.9 marks them writable, the bridge blocks them).
 
 ## Next trip, refresh and change log
 
@@ -119,8 +121,8 @@ Invalid payloads are rejected and logged; a command the wallbox refuses is logge
 
 `fre`: from observation of a real wallbox it is the app setting "Laden fortsetzen" (next trip); it flips at the
 switch times and `lps` changes 5 -> 6 with it. This is not documented by `wattpilot-api`, which lists `fre`
-without description and without write access. The generic `properties/fre/set` topic therefore still rejects it
-("not writable"); only `nexttrip/continue/set` writes it. It is published in the default `MQTT_PROPERTIES`
+without description. The generic `properties/fre/set` topic rejects it
+("not writable here"); only `nexttrip/continue/set` writes it. It is published in the default `MQTT_PROPERTIES`
 (state topic `<base>/properties/fre/state`, `true`/`false`).
 
 Daylight saving time: with `tds` = 1 or 2 and local summer time active, 3600 s are added to `ftt`.

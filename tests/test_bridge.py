@@ -307,3 +307,50 @@ class DefaultPropertiesTest(unittest.TestCase):
             self.assertIn(name, api.properties, name)
         for name in ("fre", "ftt", "fte", "esk", "cco"):
             self.assertIn(name, DEFAULT_PROPERTIES.split())
+
+
+class NextTripGenericPathTest(unittest.TestCase):
+    """wattpilot-api >= 1.9 marks ftt/fte/fre as writable; the generic topic must still not reach them."""
+
+    def test_generic_topic_rejects_all_next_trip_properties(self) -> None:
+        for name in ("ftt", "fte", "fre"):
+            bridge, wp = make(True)
+            asyncio.run(bridge._on_mqtt_message(message(f"wattpilot/properties/{name}/set", b"1")))
+            wp.set_property.assert_not_called()
+
+    def test_generic_topic_still_writes_other_properties(self) -> None:
+        bridge, wp = make(True)
+        asyncio.run(bridge._on_mqtt_message(message("wattpilot/properties/esk/set", b"true")))
+        wp.set_property.assert_awaited_once()
+
+    def test_next_trip_topics_are_distinct_from_the_generic_topic(self) -> None:
+        bridge, wp = make(True)
+        for topic in ("wattpilot/nexttrip/departure/set", "wattpilot/nexttrip/energy/set",
+                      "wattpilot/nexttrip/continue/set"):
+            self.assertIsNone(bridge._guarded_property(topic))
+        self.assertEqual(bridge._guarded_property("wattpilot/properties/ftt/set"), "ftt")
+        self.assertIsNone(bridge._guarded_property("wattpilot/properties/ftt/state"))
+
+
+class ReconnectTest(unittest.TestCase):
+    def test_new_connection_subscribes_and_publishes_state_again(self) -> None:
+        wp = MagicMock()
+        wp.connected = True
+        wp.properties_initialized = True
+        wp.all_properties = {}
+        first, second = fake_client(), fake_client()
+        bridge = GuardedMqttBridge(wp, MqttConfig(host="x"), load_api_definition(split_properties=True),
+                                   write_enabled=True, username="u", password="p")
+
+        async def run() -> None:
+            with patch("wattpilot_mqtt_bridge.bridge.aiomqtt.Client", side_effect=[first, second]) as ctor:
+                await bridge._connect()
+                await bridge._connect()  # what the library does after a lost broker connection
+                self.assertEqual(ctor.call_args.kwargs["username"], "u")
+                self.assertEqual(ctor.call_args.kwargs["will"].payload, "offline")
+
+        asyncio.run(run())
+        for client in (first, second):
+            topics = [c.args[0] for c in client.subscribe.await_args_list]
+            self.assertIn("wattpilot/nexttrip/energy/set", topics)
+            self.assertEqual(published(client), ["online"])  # retained state may be gone after a broker restart
