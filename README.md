@@ -125,10 +125,10 @@ without description. The generic `properties/fre/set` topic rejects it
 ("not writable here"); only `nexttrip/continue/set` writes it. It is published in the default `MQTT_PROPERTIES`
 (state topic `<base>/properties/fre/state`, `true`/`false`).
 
-Daylight saving time: with `tds` = 1 or 2 and local summer time active, 3600 s are added to `ftt`.
-`wattpilot-api` 1.6.1 intends this too but never applies it (its `dst()` check is always empty), so the
-bridge does it. Set `TZ` (e.g. `Europe/Berlin`) in the container, otherwise UTC is assumed and no
-correction happens. This rule is not yet verified against a real wallbox in summer.
+Daylight saving time: `wattpilot-api` (`set_next_trip`, since 1.9.0) adds 3600 s to `ftt` when `tds` = 1 or 2 and
+local summer time is active, and wraps at 24 h (23:30 -> 1800). Set `TZ` (e.g. `Europe/Berlin`) in the
+container, otherwise UTC is assumed and no correction happens. This rule is not yet verified against a real
+wallbox in summer.
 `ftt` is published as the raw wallbox value (without the summer-time correction).
 
 **Refresh:** any payload on `<base>/refresh/set` publishes all configured `MQTT_PROPERTIES` (and `available`)

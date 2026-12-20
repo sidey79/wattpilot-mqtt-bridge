@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import logging
 import re
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -14,20 +13,12 @@ import aiomqtt
 from wattpilot_api.exceptions import WattpilotError
 from wattpilot_api.mqtt import MqttBridge
 
-from .commands import PayloadError, next_trip_seconds, parse_bool, parse_departure, parse_energy_wh
+from .commands import PayloadError, parse_bool, parse_departure, parse_energy_wh
 
 _LOGGER = logging.getLogger(__name__)
 
-# wattpilot-api >= 1.9 reconnects to the broker itself (_run); 1.7 has only _listen_loop.
-_LIBRARY_RECONNECTS = hasattr(MqttBridge, "_run")
 # Written only through nexttrip/*: ftt needs the DST correction and fte is in Wh (the topic takes kWh).
-# wattpilot-api >= 1.9 marks them read/write, so the generic property topic must not reach them.
-_NEXT_TRIP_PROPERTIES = frozenset({"ftt", "fte", "fre"})
-
-# wattpilot-api >= 1.9 reconnects to the broker itself (_run); 1.7 has only _listen_loop.
-_LIBRARY_RECONNECTS = hasattr(MqttBridge, "_run")
-# Written only through nexttrip/*: ftt needs the DST correction and fte is in Wh (the topic takes kWh).
-# wattpilot-api >= 1.9 marks them read/write, so the generic property topic must not reach them.
+# wattpilot-api 1.9 marks them read/write, so the generic property topic must not reach them.
 _NEXT_TRIP_PROPERTIES = frozenset({"ftt", "fte", "fre"})
 
 
@@ -72,16 +63,9 @@ class GuardedMqttBridge(MqttBridge):
     async def start(self) -> None:
         # Register before the first sync so no connection change slips through in between.
         self._unsubscribe_connection = self._wp.on_connection_change(self._on_connection_change)
-        if _LIBRARY_RECONNECTS:
-            # wattpilot-api >= 1.9: the library connects (through our _connect), reconnects with backoff,
-            # republishes after a reconnect and runs the listener.
-            await super().start()
-        else:
-            await self._connect()
-            self._listen_task = asyncio.create_task(self._listen_loop())
-            if not self._properties:
-                self._properties = list(self._wp.all_properties.keys())
-            self._unsubscribe_props = self._wp.on_property_change(self._on_property_change)
+        # The library connects (through our _connect), reconnects with backoff, republishes after a
+        # reconnect and runs the listener.
+        await super().start()
         # Publish the current state once; the library only publishes on later changes.
         for name in self._properties:
             pd = self._api_def.properties.get(name)
@@ -185,15 +169,11 @@ class GuardedMqttBridge(MqttBridge):
             _LOGGER.warning("Rejected nexttrip/departure: %s", exc)
             return
         _LOGGER.info("MQTT set command: nexttrip departure = %s", departure.strftime("%H:%M"))
-        ftt = next_trip_seconds(departure, self._wp.all_properties.get("tds"), self._dst_active())
         try:
-            await self._wp.set_property("ftt", ftt)
+            # wattpilot-api converts to seconds, adds the DST hour (tds 1/2, local time from TZ) and wraps at 24 h.
+            await self._wp.set_next_trip(departure)
         except WattpilotError as exc:
             _LOGGER.error("MQTT set command for next trip departure failed: %s", exc)
-
-    @staticmethod
-    def _dst_active() -> bool:
-        return time.localtime().tm_isdst > 0  # local time zone from TZ
 
     async def _set_energy(self, payload: str) -> None:
         try:

@@ -34,18 +34,6 @@ class EnergyTest(unittest.TestCase):
                 parse_energy_wh(bad)
 
 
-class NextTripSecondsTest(unittest.TestCase):
-    def test_rule(self) -> None:
-        from wattpilot_mqtt_bridge.commands import next_trip_seconds
-
-        six = datetime.time(6, 0)
-        self.assertEqual(next_trip_seconds(six, 1, False), 21600)
-        self.assertEqual(next_trip_seconds(six, 1, True), 25200)
-        self.assertEqual(next_trip_seconds(six, 2, True), 25200)
-        self.assertEqual(next_trip_seconds(six, 0, True), 21600)
-        self.assertEqual(next_trip_seconds(six, None, True), 21600)
-
-
 class BoolTest(unittest.TestCase):
     def test_accepted(self) -> None:
         from wattpilot_mqtt_bridge.commands import parse_bool

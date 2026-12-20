@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +23,7 @@ class _Silent:
 def make(write_enabled: bool) -> tuple[GuardedMqttBridge, MagicMock]:
     wp = MagicMock()
     wp.set_property = AsyncMock()
+    wp.set_next_trip = AsyncMock()
     bridge = GuardedMqttBridge(wp, MqttConfig(host="x"), load_api_definition(split_properties=True),
                                write_enabled=write_enabled)
     return bridge, wp
@@ -177,28 +179,19 @@ class RealLibraryTest(unittest.TestCase):
 
 
 class NextTripTest(unittest.TestCase):
-    def run_cmd(self, write_enabled: bool, topic: str, payload: bytes, dst: bool = False, tds: int = 1) -> MagicMock:
+    def run_cmd(self, write_enabled: bool, topic: str, payload: bytes) -> MagicMock:
         bridge, wp = make(write_enabled)
-        wp.all_properties = {"tds": tds}
-        bridge._dst_active = lambda: dst  # type: ignore[method-assign]
         asyncio.run(bridge._on_mqtt_message(message(topic, payload)))
         return wp
 
-    def test_departure_writes_ftt_winter(self) -> None:
-        wp = self.run_cmd(True, "wattpilot/nexttrip/departure/set", b"06:00", dst=False)
-        wp.set_property.assert_awaited_once_with("ftt", 21600)
-
-    def test_departure_adds_hour_in_summer_time(self) -> None:
-        wp = self.run_cmd(True, "wattpilot/nexttrip/departure/set", b"06:00", dst=True)
-        wp.set_property.assert_awaited_once_with("ftt", 25200)
-
-    def test_departure_no_correction_without_dst_scheme(self) -> None:
-        wp = self.run_cmd(True, "wattpilot/nexttrip/departure/set", b"06:00", dst=True, tds=0)
-        wp.set_property.assert_awaited_once_with("ftt", 21600)
+    def test_departure_delegates_to_library(self) -> None:
+        wp = self.run_cmd(True, "wattpilot/nexttrip/departure/set", b"06:00")
+        wp.set_next_trip.assert_awaited_once_with(datetime.time(6, 0))
+        wp.set_property.assert_not_called()
 
     def test_departure_invalid_is_rejected(self) -> None:
         wp = self.run_cmd(True, "wattpilot/nexttrip/departure/set", b"25:00")
-        wp.set_property.assert_not_called()
+        wp.set_next_trip.assert_not_called()
 
     def test_energy_writes_wh_to_fte(self) -> None:
         wp = self.run_cmd(True, "wattpilot/nexttrip/energy/set", b"21,6")
@@ -239,13 +232,25 @@ class RefreshTest(unittest.TestCase):
         self.assertIn("wattpilot/available", topics)
 
 
-class RealDstCheckTest(unittest.TestCase):
-    def test_default_dst_check_is_callable_and_uses_real_clock(self) -> None:
-        bridge, wp = make(True)
-        wp.all_properties = {"tds": 1}
-        asyncio.run(bridge._on_mqtt_message(message("wattpilot/nexttrip/departure/set", b"06:00")))
-        value = wp.set_property.await_args.args[1]
-        self.assertIn(value, (21600, 25200))  # without TypeError, winter or summer
+class LibraryDstTest(unittest.TestCase):
+    """The DST rule lives in wattpilot-api; pin the behaviour the bridge relies on."""
+
+    def departure_ftt(self, hh_mm: datetime.time, tds: int, dst: bool) -> int:
+        wp = Wattpilot("127.0.0.1", "x")
+        wp._all_props = {"tds": tds}
+        wp.set_property = AsyncMock()  # type: ignore[method-assign]
+        with patch("wattpilot_api.client._is_local_dst_active", return_value=dst):
+            asyncio.run(wp.set_next_trip(hh_mm))
+        return wp.set_property.await_args.args[1]
+
+    def test_rule(self) -> None:
+        six = datetime.time(6, 0)
+        self.assertEqual(self.departure_ftt(six, 1, False), 21600)
+        self.assertEqual(self.departure_ftt(six, 1, True), 25200)
+        self.assertEqual(self.departure_ftt(six, 0, True), 21600)
+
+    def test_wraps_after_23h_in_summer_time(self) -> None:
+        self.assertEqual(self.departure_ftt(datetime.time(23, 30), 1, True), 1800)
 
 
 class ContinueTest(unittest.TestCase):
