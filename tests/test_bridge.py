@@ -328,13 +328,15 @@ class NextTripGenericPathTest(unittest.TestCase):
         asyncio.run(bridge._on_mqtt_message(message("wattpilot/properties/esk/set", b"true")))
         wp.set_property.assert_awaited_once()
 
-    def test_next_trip_topics_are_distinct_from_the_generic_topic(self) -> None:
+    def test_next_trip_topics_are_not_caught_by_the_guards(self) -> None:
         bridge, wp = make(True)
-        for topic in ("wattpilot/nexttrip/departure/set", "wattpilot/nexttrip/energy/set",
-                      "wattpilot/nexttrip/continue/set"):
-            self.assertIsNone(bridge._guarded_property(topic))
-        self.assertEqual(bridge._guarded_property("wattpilot/properties/ftt/set"), "ftt")
-        self.assertIsNone(bridge._guarded_property("wattpilot/properties/ftt/state"))
+        wp.all_properties = {"tds": 0}
+        for topic, payload in (("wattpilot/nexttrip/departure/set", b"06:00"),
+                               ("wattpilot/nexttrip/energy/set", b"21.6"),
+                               ("wattpilot/nexttrip/continue/set", b"true")):
+            asyncio.run(bridge._on_mqtt_message(message(topic, payload)))
+        wp.set_next_trip.assert_awaited_once()
+        self.assertEqual([c.args[0] for c in wp.set_property.await_args_list], ["fte", "fre"])
 
 
 class ReconnectTest(unittest.TestCase):
@@ -344,8 +346,8 @@ class ReconnectTest(unittest.TestCase):
         wp.properties_initialized = True
         wp.all_properties = {}
         first, second = fake_client(), fake_client()
-        bridge = GuardedMqttBridge(wp, MqttConfig(host="x"), load_api_definition(split_properties=True),
-                                   write_enabled=True, username="u", password="p")
+        bridge = GuardedMqttBridge(wp, MqttConfig(host="x", username="u", password="p"),
+                                   load_api_definition(split_properties=True), write_enabled=True)
 
         async def run() -> None:
             with patch("wattpilot_mqtt_bridge.bridge.aiomqtt.Client", side_effect=[first, second]) as ctor:
@@ -359,3 +361,14 @@ class ReconnectTest(unittest.TestCase):
             topics = [c.args[0] for c in client.subscribe.await_args_list]
             self.assertIn("wattpilot/nexttrip/energy/set", topics)
             self.assertEqual(published(client), ["online"])  # retained state may be gone after a broker restart
+
+
+class SubscriptionTest(unittest.TestCase):
+    def test_guards_are_not_subscribed_twice_and_read_only_has_only_refresh(self) -> None:
+        for enabled, expected in (
+            (True, ["wattpilot/properties/+/set", "wattpilot/refresh/set", "wattpilot/nexttrip/departure/set",
+                    "wattpilot/nexttrip/energy/set", "wattpilot/nexttrip/continue/set"]),
+            (False, ["wattpilot/refresh/set"]),
+        ):
+            bridge, _ = make(enabled)
+            self.assertEqual(bridge._subscriptions(), expected)

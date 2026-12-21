@@ -42,12 +42,12 @@ async def run(cfg: Config) -> int:
             port=cfg.mqtt_port,
             client_id=cfg.client_id,
             topic_base=cfg.base_topic,
+            username=cfg.mqtt_username,
+            password=cfg.mqtt_password,
             properties=cfg.properties,
         ),
         load_api_definition(split_properties=True),
         write_enabled=cfg.write_enabled,
-        username=cfg.mqtt_username,
-        password=cfg.mqtt_password,
         on_failure=failed.set,
     )
     try:
