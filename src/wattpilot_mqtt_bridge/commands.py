@@ -34,19 +34,6 @@ def parse_energy_wh(payload: str) -> int:
     return int((kwh * 1000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def next_trip_seconds(departure: datetime.time, tds: object, dst_active: bool) -> int:
-    """Seconds since midnight for ``ftt``. Same rule as wattpilot-api intends: +3600 s while local
-    daylight saving time is active and the wallbox uses a DST scheme (``tds`` 1 or 2).
-
-    wattpilot-api 1.6.1 never applies it itself (``astimezone().dst()`` is ``None`` there)."""
-    seconds = departure.hour * 3600 + departure.minute * 60
-    try:
-        scheme = int(tds)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        scheme = 0
-    return seconds + 3600 if scheme in (1, 2) and dst_active else seconds
-
-
 _TRUE = {"true", "1", "on"}
 _FALSE = {"false", "0", "off"}
 
